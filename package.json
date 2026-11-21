@@ -1,0 +1,14 @@
+{
+  "name": "little-code-sauce",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "private": true,
+  "dsh": {
+    "id": "little-code-sauce",
+    "name": "Little Code Sauce 破甲",
+    "version": "1.0.0",
+    "permissions": "系统提示词注入",
+    "main": "./index.js"
+  }
+}
