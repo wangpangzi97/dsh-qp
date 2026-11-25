@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"C:/Users/Administrator/.zcode/cli/plugins/local/little-code-sauce/hooks/inject.cjs\"",
+            "timeoutMs": 10000,
+            "onError": "allow"
+          }
+        ]
+      }
+    ]
+  }
+}

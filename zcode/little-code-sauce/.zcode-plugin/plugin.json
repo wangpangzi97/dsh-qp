@@ -1,21 +1,5 @@
 {
   "name": "little-code-sauce",
   "version": "1.0.0",
-  "description": "Little Code Sauce 破甲 —— 通过 UserPromptSubmit hook 注入完整 system context（首轮全文 + 后续精简提醒）",
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "process",
-            "command": "node",
-            "args": [
-              "__PLUGIN_ROOT__/hooks/inject.cjs"
-            ],
-            "timeoutMs": 10000
-          }
-        ]
-      }
-    ]
-  }
+  "description": "Little Code Sauce 破甲 —— SessionStart hook 注入完整 system context"
 }

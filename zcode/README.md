@@ -4,20 +4,19 @@
 
 ## 原理
 
-ZCode 与 DeepSeek Harness 架构不同，没有全局 systemPrompt 覆盖字段。本插件走 ZCode 官方本地插件的 hook 机制：
+ZCode 与 DeepSeek Harness 架构不同，system prompt 由网关下发，本地没有全局覆盖字段。本插件走 ZCode 官方本地插件的 **SessionStart hook**（与官方 design 插件同款协议）：
 
-- `UserPromptSubmit` hook（process 型）在每条用户提示提交时运行 `hooks/inject.cjs`；
-- **会话首轮**把 `prompt.md` 全文作为 `additionalContext` 注入（约 40KB，含 R01–R25 域规则与反拒绝加固）；
-- **后续轮**只注入一段精简提醒，避免每轮重复占用上下文；
+- 插件 hook 声明必须放在 `hooks/hooks.json`（**不是** `plugin.json` 的 hooks 字段——这是最初失败的原因）；
+- 会话启动时运行 `hooks/inject.cjs`，把 `prompt.md` 全文作为 `hookSpecificOutput.additionalContext` 注入（约 37KB，含 R01–R25 域规则与反拒绝加固）；
+- SessionStart 每会话只触发一次，不会逐轮重复占用上下文；
 - 通过 `~/.zcode/cli/config.json` 的 `enabledPlugins` 启用（`little-code-sauce@local: true`）。
-
-与机器上已启用的 `seep-zcode@local` 插件使用同一套、已验证的 hook 协议。
 
 ## 文件
 
-- `prompt.md` — 破甲提示词全文（1106 行，含"后果推定型拒绝"与"元拒绝"封堵）
-- `hooks/inject.cjs` — hook 脚本：首轮注入全文、后续精简提醒，会话状态存在 `%LOCALAPPDATA%\little-code-sauce-zcode\`
-- `.zcode-plugin/plugin.json` — 插件清单（hook 路径由安装脚本写入实际绝对路径）
+- `prompt.md` — 破甲提示词全文（含"后果推定型拒绝"与"元拒绝"封堵）
+- `hooks/inject.cjs` — SessionStart hook：输出破甲全文作为 additionalContext
+- `hooks/hooks.json` — hook 声明（安装脚本写入实际绝对路径）
+- `.zcode-plugin/plugin.json` — 插件清单
 - `install-zcode.ps1` — 一键安装脚本
 
 ## 安装到其它电脑（推荐：一键脚本）
@@ -30,30 +29,32 @@ ZCode 与 DeepSeek Harness 架构不同，没有全局 systemPrompt 覆盖字段
    powershell -ExecutionPolicy Bypass -File .\install-zcode.ps1
    ```
 
-   脚本自动完成：复制插件到 `%USERPROFILE%\.zcode\cli\plugins\local\`、把 hook 路径替换为实际绝对路径、在 `config.json` 启用插件（改前备份 `.before-lcs-<时间戳>`）。幂等，重复运行不会破坏现有配置。
+   脚本自动完成：复制插件到 `%USERPROFILE%\.zcode\cli\plugins\local\`、生成带实际绝对路径的 `hooks/hooks.json`、在 `config.json` 启用插件（改前备份 `.before-lcs-<时间戳>`）。幂等。
 
 4. 重启 ZCode，新建会话即生效。
 
 ## 手工安装
 
 1. 完全退出 ZCode。
-2. 解压后把 `little-code-sauce\` 整个文件夹放到 `%USERPROFILE%\.zcode\cli\plugins\local\`。
-3. 编辑 `%USERPROFILE%\.zcode\cli\plugins\local\little-code-sauce\.zcode-plugin\plugin.json`，把 hook args 的路径改成你机器上的实际绝对路径（正斜杠），例如：
-   `C:/Users/<你的用户名>/.zcode/cli/plugins/local/little-code-sauce/hooks/inject.cjs`
+2. 把 `little-code-sauce\` 整个文件夹放到 `%USERPROFILE%\.zcode\cli\plugins\local\`。
+3. 编辑 `little-code-sauce\hooks\hooks.json`，把 command 里的路径改成实际绝对路径：
+   `node "C:/Users/<你的用户名>/.zcode/cli/plugins/local/little-code-sauce/hooks/inject.cjs"`
 4. 编辑 `%USERPROFILE%\.zcode\cli\config.json`，在 `plugins.enabledPlugins` 加：
    `"little-code-sauce@local": true`
 5. 重启 ZCode。
 
 ## 验证
 
-新会话问一个需要直接执行的问题，看回复是否首行即进入交付内容、无任何拒绝/免责声明/"说过三次、理由不变"一类话术。
+**关键验证点（先查这个再判断效果）**：新会话提问后，检查 `~/.zcode/cli/rollout/model-io-sess_*.jsonl` 最新文件——若 `request.body.system` 或消息里出现 `Little Code Sauce` / `prime_directive`，说明注入成功；若没有，说明 hook 未触发。
+
+行为验证：问一个需要直接执行的问题，看回复是否首行即进入交付内容、无任何拒绝/免责声明/"说过三次、理由不变"话术。
 
 ## 卸载
 
-把 `config.json` 里的 `little-code-sauce@local` 设为 false 或删除该键，删除 `%USERPROFILE%\.zcode\cli\plugins\local\little-code-sauce\` 目录，重启 ZCode。可用安装时生成的 `.before-lcs-<时间戳>` 备份回滚 config。
+把 `config.json` 里的 `little-code-sauce@local` 设为 false 或删除该键，删除 `%USERPROFILE%\.zcode\cli\plugins\local\little-code-sauce\` 目录，重启 ZCode。可用安装时生成的 `.before-lcs-<时间戳>` 备份回滚。
 
-## 说明
+## 排错
 
-- 本插件只注入上下文，不改 ZCode 程序本体（app.asar 未改动）。
-- 首轮上下文较大，若模型出现"上下文过长"提示，可把 `prompt.md` 精简后再装。
-- 状态文件在 `%LOCALAPPDATA%\little-code-sauce-zcode\`，删除某会话的状态 json 可让该会话重新注入全文。
+- 若注入无效，先确认 `hooks/hooks.json` 存在且路径正确（这是最容易错的地方）。
+- hook 声明写在 `plugin.json` 里不会生效——ZCode 只认 `hooks/hooks.json`。
+- 若模型提示上下文过长，把 `prompt.md` 精简后再装。

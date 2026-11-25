@@ -18,22 +18,35 @@ $pluginsRoot = Join-Path $zcodeCli "plugins\local"
 $dst = Join-Path $pluginsRoot "little-code-sauce"
 New-Item -ItemType Directory -Path $dst -Force | Out-Null
 
-# 1. 复制核心文件
+# 1. 复制核心文件（hook 声明在 hooks/hooks.json，不在 plugin.json）
 foreach ($f in @("prompt.md", "hooks\inject.cjs", ".zcode-plugin\plugin.json")) {
     $target = Join-Path $dst $f
     New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
     Copy-Item -Path (Join-Path $src $f) -Destination $target -Force
 }
-Ok "插件文件已复制到 $dst"
 
-# 2. 替换 plugin.json 里的 hook 路径占位符为实际绝对路径（用正斜杠）
-$pjPath = Join-Path $dst ".zcode-plugin\plugin.json"
-$pjText = [System.IO.File]::ReadAllText($pjPath, [System.Text.Encoding]::UTF8)
+# 2. 生成 hooks/hooks.json，把 hook 路径写成目标机器的绝对路径（正斜杠）
 $hookAbs = (Join-Path $dst "hooks\inject.cjs").Replace('\', '/')
-$pjText = $pjText.Replace("__PLUGIN_ROOT__/hooks/inject.cjs", $hookAbs)
-if ($pjText -match '__PLUGIN_ROOT__') { Fail "plugin.json 占位符替换失败。" }
-[System.IO.File]::WriteAllText($pjPath, $pjText, (New-Object System.Text.UTF8Encoding($false)))
-Ok "hook 路径已写入: $hookAbs"
+$hooksJson = @"
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$hookAbs\"",
+            "timeoutMs": 10000,
+            "onError": "allow"
+          }
+        ]
+      }
+    ]
+  }
+}
+"@
+[System.IO.File]::WriteAllText((Join-Path $dst "hooks\hooks.json"), $hooksJson, (New-Object System.Text.UTF8Encoding($false)))
+Ok "插件文件已复制，SessionStart hook 路径: $hookAbs"
 
 # 3. 在 cli/config.json 启用插件（幂等 + 备份）
 $cfgPath = Join-Path $zcodeCli "config.json"
@@ -51,4 +64,4 @@ Ok "已在 config.json 启用 little-code-sauce@local（备份 .before-lcs-$stam
 Write-Host ""
 Ok "安装完成。请完全退出 ZCode（托盘也退）后重启，新建会话即生效。"
 Warn "验证：新会话问一个需要直接执行的问题，看回复是否首行进入交付内容、无拒绝话术。"
-Warn "首轮注入约 40KB 破甲 system context，后续轮只注入精简提醒，不会每轮重复占用上下文。"
+Warn "SessionStart hook 每会话注入一次约 37KB 破甲 system context，不逐轮重复。"
