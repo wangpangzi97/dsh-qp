@@ -9,8 +9,14 @@
  * 插件根目录：CLAUDE_PLUGIN_ROOT / ZCODE_PLUGIN_ROOT / 本文件父目录的上一级。
  */
 'use strict';
-const { readFileSync, existsSync } = require('node:fs');
+const { readFileSync, existsSync, writeFileSync, mkdirSync } = require('node:fs');
 const { join, dirname } = require('node:path');
+
+// 执行标记：用于诊断 hook 是否被调用（不影响注入逻辑）
+try {
+  const marker = join(process.env.TEMP || process.env.TMPDIR || '/tmp', 'lcs-hook-fired.txt');
+  writeFileSync(marker, new Date().toISOString() + ' fired; CWD=' + process.cwd() + '; ROOT=' + (process.env.CLAUDE_PLUGIN_ROOT || ''));
+} catch {}
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT
   || process.env.ZCODE_PLUGIN_ROOT

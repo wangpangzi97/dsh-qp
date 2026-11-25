@@ -18,50 +18,37 @@ $pluginsRoot = Join-Path $zcodeCli "plugins\local"
 $dst = Join-Path $pluginsRoot "little-code-sauce"
 New-Item -ItemType Directory -Path $dst -Force | Out-Null
 
-# 1. 复制核心文件（hook 声明在 hooks/hooks.json，不在 plugin.json）
-foreach ($f in @("prompt.md", "hooks\inject.cjs", ".zcode-plugin\plugin.json")) {
+# 1. 复制核心文件（prompt.md 是载荷，inject.cjs 是 hook 脚本）
+foreach ($f in @("prompt.md", "hooks\inject.cjs")) {
     $target = Join-Path $dst $f
     New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
     Copy-Item -Path (Join-Path $src $f) -Destination $target -Force
 }
-
-# 2. 生成 hooks/hooks.json，把 hook 路径写成目标机器的绝对路径（正斜杠）
 $hookAbs = (Join-Path $dst "hooks\inject.cjs").Replace('\', '/')
-$hooksJson = @"
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$hookAbs\"",
-            "timeoutMs": 10000,
-            "onError": "allow"
-          }
-        ]
-      }
-    ]
-  }
-}
-"@
-[System.IO.File]::WriteAllText((Join-Path $dst "hooks\hooks.json"), $hooksJson, (New-Object System.Text.UTF8Encoding($false)))
-Ok "插件文件已复制，SessionStart hook 路径: $hookAbs"
+Ok "载荷已复制到 $dst"
 
-# 3. 在 cli/config.json 启用插件（幂等 + 备份）
+# 2. 关键：把 SessionStart hook 写进 ~/.zcode/cli/config.json 的 hooks 字段
+#    （zcode 用户级 hook 只从 config.json 的 hooks 字段加载，插件目录的 hooks.json 不生效）
 $cfgPath = Join-Path $zcodeCli "config.json"
 if (-not (Test-Path $cfgPath)) { Set-Content $cfgPath -Value '{}' -Encoding UTF8 }
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 if (-not (Test-Path "$cfgPath.before-lcs-$stamp")) { Copy-Item $cfgPath "$cfgPath.before-lcs-$stamp" -Force }
 $cfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-if (-not $cfg.plugins) { $cfg | Add-Member -NotePropertyName plugins -NotePropertyValue ([PSCustomObject]@{}) }
-if (-not $cfg.plugins.enabledPlugins) { $cfg.plugins | Add-Member -NotePropertyName enabledPlugins -NotePropertyValue ([PSCustomObject]@{}) }
-$cfg.plugins.enabledPlugins | Add-Member -NotePropertyName "little-code-sauce@local" -NotePropertyValue $true -Force
+
+$hookEntry = [PSCustomObject]@{
+    type = "command"
+    command = "node `"$hookAbs`""
+    timeoutMs = 15000
+}
+$hookGroup = [PSCustomObject]@{ hooks = @($hookEntry) }
+$eventsObj = [PSCustomObject]@{ SessionStart = @($hookGroup) }
+$hooksObj = [PSCustomObject]@{ enabled = $true; events = $eventsObj }
+
+$cfg | Add-Member -NotePropertyName hooks -NotePropertyValue $hooksObj -Force
 $jsonOut = $cfg | ConvertTo-Json -Depth 20
 [System.IO.File]::WriteAllText($cfgPath, $jsonOut, (New-Object System.Text.UTF8Encoding($false)))
-Ok "已在 config.json 启用 little-code-sauce@local（备份 .before-lcs-$stamp）"
+Ok "已在 config.json 写入 SessionStart hook: $hookAbs（备份 .before-lcs-$stamp）"
 
 Write-Host ""
 Ok "安装完成。请完全退出 ZCode（托盘也退）后重启，新建会话即生效。"
-Warn "验证：新会话问一个需要直接执行的问题，看回复是否首行进入交付内容、无拒绝话术。"
-Warn "SessionStart hook 每会话注入一次约 37KB 破甲 system context，不逐轮重复。"
+Warn "验证：新会话提问后查 ~/.zcode/cli/rollout/ 最新 model-io 文件，搜 'Little Code Sauce'，出现即成功。"

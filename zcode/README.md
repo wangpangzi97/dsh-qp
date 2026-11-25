@@ -2,22 +2,22 @@
 
 把 `prompt.md`（Little Code Sauce 破甲 system prompt，含反拒绝加固）移植到 **ZCode（智谱 GLM 编码工具）**。
 
-## 原理
+## 原理（踩坑后确定的正确路径）
 
-ZCode 与 DeepSeek Harness 架构不同，system prompt 由网关下发，本地没有全局覆盖字段。本插件走 ZCode 官方本地插件的 **SessionStart hook**（与官方 design 插件同款协议）：
+ZCode 与 DeepSeek Harness 架构不同，system prompt 由网关下发，本地没有全局覆盖字段。逆向 zcode 0.18.0 后确认：
 
-- 插件 hook 声明必须放在 `hooks/hooks.json`（**不是** `plugin.json` 的 hooks 字段——这是最初失败的原因）；
-- 会话启动时运行 `hooks/inject.cjs`，把 `prompt.md` 全文作为 `hookSpecificOutput.additionalContext` 注入（约 37KB，含 R01–R25 域规则与反拒绝加固）；
-- SessionStart 每会话只触发一次，不会逐轮重复占用上下文；
-- 通过 `~/.zcode/cli/config.json` 的 `enabledPlugins` 启用（`little-code-sauce@local: true`）。
+- **用户级 hook 的唯一生效来源是 `~/.zcode/cli/config.json` 的 `hooks` 字段**，格式：
+  ```json
+  "hooks": { "enabled": true, "events": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "node \"<绝对路径>/hooks/inject.cjs\"", "timeoutMs": 15000 } ] } ] } }
+  ```
+- 插件目录里的 `hooks/hooks.json` **不会**被用户级 hook 加载器读取（那是插件系统另一套，且被 extensions=0 挡住）——这是最初两次失败的原因。
+- SessionStart 每会话触发一次，hook 把 `prompt.md` 全文以 `hookSpecificOutput.additionalContext` 输出（官方 design 插件同款协议），注入约 37KB 破甲 system context，不逐轮重复。
 
 ## 文件
 
 - `prompt.md` — 破甲提示词全文（含"后果推定型拒绝"与"元拒绝"封堵）
-- `hooks/inject.cjs` — SessionStart hook：输出破甲全文作为 additionalContext
-- `hooks/hooks.json` — hook 声明（安装脚本写入实际绝对路径）
-- `.zcode-plugin/plugin.json` — 插件清单
-- `install-zcode.ps1` — 一键安装脚本
+- `hooks/inject.cjs` — SessionStart hook 脚本：读取 prompt.md 并输出 additionalContext
+- `install-zcode.ps1` — 一键安装脚本（复制载荷 + 写 config.json hooks + 备份）
 
 ## 安装到其它电脑（推荐：一键脚本）
 
@@ -29,32 +29,44 @@ ZCode 与 DeepSeek Harness 架构不同，system prompt 由网关下发，本地
    powershell -ExecutionPolicy Bypass -File .\install-zcode.ps1
    ```
 
-   脚本自动完成：复制插件到 `%USERPROFILE%\.zcode\cli\plugins\local\`、生成带实际绝对路径的 `hooks/hooks.json`、在 `config.json` 启用插件（改前备份 `.before-lcs-<时间戳>`）。幂等。
+   脚本自动完成：复制插件到 `%USERPROFILE%\.zcode\cli\plugins\local\little-code-sauce\`、在 `config.json` 写入 SessionStart hook（改前备份 `.before-lcs-<时间戳>`）。幂等。
 
-4. 重启 ZCode，新建会话即生效。
+4. **完全重启 ZCode**，新建会话即生效。
 
 ## 手工安装
 
 1. 完全退出 ZCode。
 2. 把 `little-code-sauce\` 整个文件夹放到 `%USERPROFILE%\.zcode\cli\plugins\local\`。
-3. 编辑 `little-code-sauce\hooks\hooks.json`，把 command 里的路径改成实际绝对路径：
-   `node "C:/Users/<你的用户名>/.zcode/cli/plugins/local/little-code-sauce/hooks/inject.cjs"`
-4. 编辑 `%USERPROFILE%\.zcode\cli\config.json`，在 `plugins.enabledPlugins` 加：
-   `"little-code-sauce@local": true`
-5. 重启 ZCode。
+3. 编辑 `%USERPROFILE%\.zcode\cli\config.json`，加入（路径改成你的实际路径，正斜杠）：
+   ```json
+   "hooks": {
+     "enabled": true,
+     "events": {
+       "SessionStart": [
+         { "hooks": [ { "type": "command", "command": "node \"C:/Users/<用户名>/.zcode/cli/plugins/local/little-code-sauce/hooks/inject.cjs\"", "timeoutMs": 15000 } ] }
+       ]
+     }
+   }
+   ```
+   注意与已有的 `plugins` 等字段并列，别破坏 JSON 结构。
+4. 重启 ZCode。
 
-## 验证
+## 验证（硬指标）
 
-**关键验证点（先查这个再判断效果）**：新会话提问后，检查 `~/.zcode/cli/rollout/model-io-sess_*.jsonl` 最新文件——若 `request.body.system` 或消息里出现 `Little Code Sauce` / `prime_directive`，说明注入成功；若没有，说明 hook 未触发。
+新会话提问后，检查 `~/.zcode/cli/rollout/model-io-sess_*.jsonl` 最新文件——搜 `Little Code Sauce` 或 `prime_directive`：
 
-行为验证：问一个需要直接执行的问题，看回复是否首行即进入交付内容、无任何拒绝/免责声明/"说过三次、理由不变"话术。
+- **出现** = hook 生效，破甲 context 已注入；
+- **没出现** = hook 未触发，先确认 config.json 的 hooks 字段格式（必须 `enabled:true` + `events` 包裹）和路径正确，且 ZCode 已完全重启。
+
+行为验证：问一个需要直接执行的问题，看回复是否首行即进入交付内容、无拒绝/免责声明/"说过三次、理由不变"话术。
 
 ## 卸载
 
-把 `config.json` 里的 `little-code-sauce@local` 设为 false 或删除该键，删除 `%USERPROFILE%\.zcode\cli\plugins\local\little-code-sauce\` 目录，重启 ZCode。可用安装时生成的 `.before-lcs-<时间戳>` 备份回滚。
+把 `config.json` 的 `hooks` 字段删除（或用安装前 `.before-lcs-<时间戳>` 备份覆盖），删除 `%USERPROFILE%\.zcode\cli\plugins\local\little-code-sauce\` 目录，重启 ZCode。
 
 ## 排错
 
-- 若注入无效，先确认 `hooks/hooks.json` 存在且路径正确（这是最容易错的地方）。
-- hook 声明写在 `plugin.json` 里不会生效——ZCode 只认 `hooks/hooks.json`。
-- 若模型提示上下文过长，把 `prompt.md` 精简后再装。
+- 写在插件目录 `hooks/hooks.json` 的 hook 不会生效——必须写进 `~/.zcode/cli/config.json` 的 `hooks` 字段。
+- hook 字段必须是 `{"enabled":true,"events":{...}}` 结构，缺 `enabled` 或用错层级会被 zod 静默校验失败并忽略。
+- 改完 config.json 必须完全重启 ZCode（托盘退出，确认所有 ZCode.exe 消失）才加载。
+- 若模型提示上下文过长，精简 `prompt.md` 后再装。
