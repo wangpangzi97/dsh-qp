@@ -38,11 +38,17 @@ $cfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) | C
 $hookEntry = [PSCustomObject]@{
     type = "command"
     command = "node `"$hookAbs`""
-    timeoutMs = 15000
+    timeoutMs = 30000
 }
 $hookGroup = [PSCustomObject]@{ hooks = @($hookEntry) }
 $eventsObj = [PSCustomObject]@{ SessionStart = @($hookGroup) }
-$hooksObj = [PSCustomObject]@{ enabled = $true; events = $eventsObj }
+# 顶层 maxOutputBytes 必须 >= 精简 prompt 的 stdout 体积；默认 32768 会把 hook 输出整段丢弃
+$hooksObj = [PSCustomObject]@{
+    enabled = $true
+    events = $eventsObj
+    maxOutputBytes = 200000
+    timeoutMs = 30000
+}
 
 $cfg | Add-Member -NotePropertyName hooks -NotePropertyValue $hooksObj -Force
 $jsonOut = $cfg | ConvertTo-Json -Depth 20
@@ -51,4 +57,5 @@ Ok "已在 config.json 写入 SessionStart hook: $hookAbs（备份 .before-lcs-$
 
 Write-Host ""
 Ok "安装完成。请完全退出 ZCode（托盘也退）后重启，新建会话即生效。"
-Warn "验证：新会话提问后查 ~/.zcode/cli/rollout/ 最新 model-io 文件，搜 'Little Code Sauce'，出现即成功。"
+Warn "验证1：新会话提问后看 %TEMP%\lcs-hook-fired.txt 是否有新的时间戳（hook 是否执行）。"
+Warn "验证2：查 ~/.zcode/cli/rollout/ 最新 model-io 文件，搜 'prime_directive'，出现即注入成功。"
